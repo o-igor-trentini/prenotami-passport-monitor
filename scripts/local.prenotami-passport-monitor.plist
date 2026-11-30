@@ -6,10 +6,12 @@
   <key>WorkingDirectory</key><string>__DIR__</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/zsh</string>
-    <string>-c</string>
-    <!-- Sem .env/NTFY_TOPIC sai com 0 e o launchd não fica reiniciando em loop. -->
-    <string>set -a; [ -f .env ] &amp;&amp; source ./.env; set +a; [ -n "$NTFY_TOPIC" ] || { echo "NTFY_TOPIC ausente em .env"; exit 0; }; exec /usr/bin/caffeinate -i npm run monitor</string>
+    <!-- caffeinate -i: o Mac não dorme enquanto o monitor roda. O .env é lido pelo próprio monitor. -->
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
+    <string>npm</string>
+    <string>run</string>
+    <string>monitor</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

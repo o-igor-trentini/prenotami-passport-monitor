@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "monitor": "tsx monitor.ts monitor",
-    "check": "tsx monitor.ts once",
+    "check": "tsx monitor.ts check",
     "typecheck": "tsc --noEmit",
     "postinstall": "playwright install chromium",
     "notify-test": "tsx monitor.ts notify-test",

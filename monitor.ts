@@ -3,18 +3,22 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const BASE = 'https://prenotami.esteri.it';
+// O link de reserva só funciona clicando a partir de /Services: acesso direto a
+// /Services/Booking/<id> devolve HTTP 500 (testado em 30/11/2026). Por isso as notificações abrem /Services.
+const SERVICES_URL = `${BASE}/Services`;
 const SERVICE = 'Passaporte Consulado Curitiba';
 const BOOKED = 'All appointments for this service are currently booked';
 const MIN_INTERVAL = 5; // o site bloqueia contas por acesso excessivo
-// A sessão expira após 30 min sem acesso (cookie .cookie.): intervalo máx. 20 + 5 de jitter mantém ela viva.
+// ponytail: teto de 20 min e pausa de 20 min vêm da hipótese (não confirmada) de que acessar mantém a
+// sessão viva; o observado é validade de ~30 min a partir do login. Revisar quando medir.
 const MAX_INTERVAL = 20;
+const PAUSE_STEP_MIN = 10; // pausa pós-vaga: 2 x 10 min sem navegar
+const PAUSE_REMINDERS = 2;
 const DAY = 24 * 60 * 60_000;
 const LOGIN_REMINDER_MS = 2 * 60 * 60_000; // lembra do login pendente a cada 2h
-const PAUSE_STEP_MIN = 10; // pausa pós-vaga: 2 x 10 min = 20 min sem navegar (< 30 min da sessão)
-const PAUSE_REMINDERS = 2;
 
 type Status = 'booked' | 'available' | 'logged_out' | 'unknown';
-type Priority = 'low' | 'default' | 'high' | 'urgent';
+type Priority = 'min' | 'low' | 'default' | 'high' | 'urgent';
 
 const fmt = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
@@ -24,6 +28,7 @@ const fmt = new Intl.DateTimeFormat('pt-BR', {
 const log = (...args: unknown[]): void => console.log(`[${fmt.format(new Date())}]`, ...args);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-');
+const emptyCounts = (): Record<Status, number> => ({ booked: 0, available: 0, logged_out: 0, unknown: 0 });
 
 interface NotifyOpts {
   priority?: Priority;
@@ -75,7 +80,12 @@ async function snap(page: Page, label: string, html = false): Promise<string> {
   return `${base}.png`;
 }
 
+/** Caminho da página atual no Prenot@mi, ou null fora dele (ex.: login no iam.esteri.it, erro do Chrome). */
+const sitePath = (page: Page): string | null =>
+  page.url().startsWith(BASE) ? new URL(page.url()).pathname : null;
+
 async function isLoggedOut(page: Page): Promise<boolean> {
+  // Qualquer domínio: o login também pode cair em iam.esteri.it/login/...
   const path = new URL(page.url()).pathname;
   // Confirmado em 30/11/2026: sessão expirada redireciona para /Home?ReturnUrl=%2fServices.
   return (
@@ -85,37 +95,34 @@ async function isLoggedOut(page: Page): Promise<boolean> {
   );
 }
 
-// O link de reserva só funciona clicando a partir de /Services: acesso direto a
-// /Services/Booking/<id> devolve HTTP 500 (testado em 30/11/2026). Por isso a notificação abre /Services.
-const SERVICES_URL = `${BASE}/Services`;
 let lastDialog = '';
 
 /** Classifica a página depois do clique em RESERVAR. */
 async function classify(page: Page): Promise<Status> {
   await page.waitForLoadState('load').catch(() => {});
   await page.waitForTimeout(2_000); // margem para redirect via JS
-  if (!page.url().startsWith(BASE)) return 'unknown'; // ex.: página de erro do Chrome
+  const path = sitePath(page);
+  if (path === null) return 'unknown';
   if (lastDialog.includes(BOOKED)) return 'booked';
   // Sem vaga: o site volta para /Services com a mensagem neste input hidden (vira o modal "OK").
   const wl = page.locator('#WlNotAvailable');
   if ((await wl.count()) > 0 && (await wl.inputValue()).trim()) return 'booked';
   if (await isLoggedOut(page)) return 'logged_out';
   // Fora de /Services e não é login: trata como vaga (falso alarme custa menos que perder a vaga).
-  if (!/^\/services\/?$/i.test(new URL(page.url()).pathname)) return 'available';
+  if (!/^\/services\/?$/i.test(path)) return 'available';
   return 'unknown';
 }
 
 /**
- * Espera você fazer login na própria janela. O login tem que acontecer no mesmo navegador das
- * verificações: o site usa cookies de sessão, que o Chrome apaga ao fechar.
+ * Espera você fazer login na janela do monitor (o login tem que ser no mesmo navegador das verificações).
  * Só lê a URL da janela; não faz acessos extras ao site.
  */
 async function waitForLogin(page: Page, remind?: () => Promise<unknown>): Promise<void> {
-  if (!page.url().startsWith(BASE)) await page.goto(BASE, { timeout: 60_000 }).catch(() => {});
+  if (sitePath(page) === null) await page.goto(BASE, { timeout: 60_000 }).catch(() => {});
   log('sem sessão: faça login na janela do navegador');
   let lastRemind = Date.now();
   // Logado = chegou em /UserArea ou /Services (não /pingid, que ainda está concluindo o login).
-  while (!(page.url().startsWith(BASE) && /^\/(userarea|services)/i.test(new URL(page.url()).pathname))) {
+  while (!/^\/(userarea|services)/i.test(sitePath(page) ?? '')) {
     await sleep(2_000);
     if (remind && Date.now() - lastRemind >= LOGIN_REMINDER_MS) {
       await remind();
@@ -131,8 +138,7 @@ async function check(page: Page): Promise<Status> {
   if (res && res.status() >= 400) return 'unknown';
   if (await isLoggedOut(page)) return 'logged_out';
 
-  // Tabela vem por AJAX e é paginada (10/página): filtra pela busca do próprio site.
-  // O site costuma demorar para preencher a tabela (AJAX).
+  // Tabela vem por AJAX (costuma demorar) e é paginada (10/página): filtra pela busca do próprio site.
   await page.locator('#dataTableServices tbody td').first().waitFor({ timeout: 60_000 });
   await page.locator('#myInputTextField').fill(SERVICE);
   await page.locator('#myInputTextField').press('End'); // dispara o keyup que aplica o filtro
@@ -149,6 +155,12 @@ async function check(page: Page): Promise<Status> {
   return classify(page);
 }
 
+const safeCheck = (page: Page): Promise<Status> =>
+  check(page).catch((e: unknown): Status => {
+    log('erro na verificação:', e);
+    return 'unknown';
+  });
+
 async function monitor(page: Page): Promise<never> {
   const raw = Number(process.env.INTERVAL_MIN ?? 10);
   const interval = Math.min(MAX_INTERVAL, Math.max(MIN_INTERVAL, Number.isFinite(raw) ? raw : 10));
@@ -157,16 +169,10 @@ async function monitor(page: Page): Promise<never> {
   await notify('Monitor iniciado', `Verificando "${SERVICE}" a cada ${interval}-${interval + 5} min`, { tags: 'eyes' });
   let unknowns = 0;
   let lastBeat = Date.now();
-  const counts: Record<Status, number> = { booked: 0, available: 0, logged_out: 0, unknown: 0 };
+  let counts = emptyCounts();
 
   for (;;) {
-    let status: Status;
-    try {
-      status = await check(page);
-    } catch (e) {
-      log('erro na verificação:', e);
-      status = 'unknown';
-    }
+    const status = await safeCheck(page);
     log('status:', status, page.url());
     counts[status]++;
 
@@ -174,11 +180,10 @@ async function monitor(page: Page): Promise<never> {
     // Todo unknown fica salvo em screenshots/ para diagnóstico; só o 3º seguido vai para o celular.
     const unknownFile = status === 'unknown' ? await snap(page, 'unknown', true).catch(() => undefined) : undefined;
     if (unknowns >= 3) {
-      const file = unknownFile;
       await notify('Prenot@mi: estado desconhecido', `3 verificações sem resultado. URL: ${page.url()}`, {
         priority: 'high',
         tags: 'question',
-        file,
+        file: unknownFile,
         retries: 3,
       });
       unknowns = 0;
@@ -188,7 +193,7 @@ async function monitor(page: Page): Promise<never> {
       const resumo = Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', ');
       await notify('Monitor ativo', `Últimas 24h: ${resumo}. Último status: ${status}.`, { priority: 'low', tags: 'green_heart' });
       lastBeat = Date.now();
-      for (const k of Object.keys(counts) as Status[]) counts[k] = 0;
+      counts = emptyCounts();
     }
 
     if (status === 'logged_out') {
@@ -232,6 +237,14 @@ async function monitor(page: Page): Promise<never> {
 
     const ms = (interval + Math.random() * 5) * 60_000;
     log(`próxima verificação em ${(ms / 60_000).toFixed(1)} min`);
+    // Acompanhamento silencioso (prioridade min: sem som nem vibração). O 3º unknown já notificou acima.
+    if (status === 'booked' || (status === 'unknown' && unknowns > 0)) {
+      const next = fmt.format(new Date(Date.now() + ms)).split(' ')[1];
+      await notify(status === 'booked' ? 'Sem vaga' : 'Verificação sem resultado', `Próxima verificação às ${next}`, {
+        priority: 'min',
+        tags: status === 'booked' ? 'hourglass' : 'grey_question',
+      });
+    }
     await sleep(ms);
   }
 }
@@ -243,18 +256,19 @@ try {
 }
 
 const mode = process.argv[2];
-if (mode !== 'monitor' && mode !== 'once' && mode !== 'notify-test') {
-  console.error('uso: tsx monitor.ts monitor|once|notify-test');
+if (mode !== 'monitor' && mode !== 'check' && mode !== 'notify-test') {
+  console.error('uso: tsx monitor.ts monitor|check|notify-test');
   process.exit(1);
 }
 if ((mode === 'monitor' || mode === 'notify-test') && !process.env.NTFY_TOPIC) {
   console.error('Defina NTFY_TOPIC no .env (veja .env.example) ou no ambiente.');
-  process.exit(1);
+  // Código 0 no monitor: o LaunchAgent não fica reiniciando em loop por falta de configuração.
+  process.exit(mode === 'monitor' ? 0 : 1);
 }
 if (mode === 'notify-test') {
   const ok = await notify('Teste do monitor', 'Se você recebeu isto, o celular está configurado.', {
     tags: 'white_check_mark',
-    click: `${BASE}/Services`,
+    click: SERVICES_URL,
   });
   log(ok ? 'notificação enviada' : 'falhou; veja o erro acima');
   process.exit(ok ? 0 : 1);
@@ -273,17 +287,11 @@ page.on('dialog', (d) => {
   void d.accept();
 });
 
-const safeCheck = (): Promise<Status> =>
-  check(page).catch((e: unknown): Status => {
-    log('erro na verificação:', e);
-    return 'unknown';
-  });
-
-if (mode === 'once') {
-  let status = await safeCheck();
+if (mode === 'check') {
+  let status = await safeCheck(page);
   if (status === 'logged_out') {
     await waitForLogin(page);
-    status = await safeCheck();
+    status = await safeCheck(page);
   }
   log('status:', status, page.url());
   await snap(page, `final-${status}`, true);
