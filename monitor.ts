@@ -1,15 +1,17 @@
 import { chromium, type Page } from 'playwright';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { createInterface } from 'node:readline/promises';
 
 const BASE = 'https://prenotami.esteri.it';
 const SERVICE = 'Passaporte Consulado Curitiba';
 const BOOKED = 'All appointments for this service are currently booked';
 const MIN_INTERVAL = 5; // o site bloqueia contas por acesso excessivo
+// A sessão expira após 30 min sem acesso (cookie .cookie.): intervalo máx. 20 + 5 de jitter mantém ela viva.
+const MAX_INTERVAL = 20;
 const DAY = 24 * 60 * 60_000;
-const PAUSE_STEP_MIN = 10; // pausa pós-vaga: 3 x 10 min = 30 min sem navegar
-const PAUSE_REMINDERS = 3;
+const LOGIN_REMINDER_MS = 2 * 60 * 60_000; // lembra do login pendente a cada 2h
+const PAUSE_STEP_MIN = 10; // pausa pós-vaga: 2 x 10 min = 20 min sem navegar (< 30 min da sessão)
+const PAUSE_REMINDERS = 2;
 
 type Status = 'booked' | 'available' | 'logged_out' | 'unknown';
 type Priority = 'low' | 'default' | 'high' | 'urgent';
@@ -103,6 +105,26 @@ async function classify(page: Page): Promise<Status> {
   return 'unknown';
 }
 
+/**
+ * Espera você fazer login na própria janela. O login tem que acontecer no mesmo navegador das
+ * verificações: o site usa cookies de sessão, que o Chrome apaga ao fechar.
+ * Só lê a URL da janela; não faz acessos extras ao site.
+ */
+async function waitForLogin(page: Page, remind?: () => Promise<unknown>): Promise<void> {
+  if (!page.url().startsWith(BASE)) await page.goto(BASE, { timeout: 60_000 }).catch(() => {});
+  log('sem sessão: faça login na janela do navegador');
+  let lastRemind = Date.now();
+  // Logado = chegou em /UserArea ou /Services (não /pingid, que ainda está concluindo o login).
+  while (!(page.url().startsWith(BASE) && /^\/(userarea|services)/i.test(new URL(page.url()).pathname))) {
+    await sleep(2_000);
+    if (remind && Date.now() - lastRemind >= LOGIN_REMINDER_MS) {
+      await remind();
+      lastRemind = Date.now();
+    }
+  }
+  log('login detectado');
+}
+
 async function check(page: Page): Promise<Status> {
   lastDialog = '';
   const res = await page.goto(SERVICES_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 });
@@ -128,11 +150,10 @@ async function check(page: Page): Promise<Status> {
 
 async function monitor(page: Page): Promise<never> {
   const raw = Number(process.env.INTERVAL_MIN ?? 10);
-  const interval = Math.max(MIN_INTERVAL, Number.isFinite(raw) ? raw : 10);
-  if (interval !== raw) log(`INTERVAL_MIN=${process.env.INTERVAL_MIN} inválido/baixo; usando ${interval} min`);
+  const interval = Math.min(MAX_INTERVAL, Math.max(MIN_INTERVAL, Number.isFinite(raw) ? raw : 10));
+  if (interval !== raw) log(`INTERVAL_MIN=${process.env.INTERVAL_MIN} fora de ${MIN_INTERVAL}–${MAX_INTERVAL}; usando ${interval} min`);
 
   await notify('Monitor iniciado', `Verificando "${SERVICE}" a cada ${interval}-${interval + 5} min`, { tags: 'eyes' });
-  let prev: Status | null = null;
   let unknowns = 0;
   let lastBeat = Date.now();
   const counts: Record<Status, number> = { booked: 0, available: 0, logged_out: 0, unknown: 0 };
@@ -148,14 +169,6 @@ async function monitor(page: Page): Promise<never> {
     log('status:', status, page.url());
     counts[status]++;
 
-    if (status === 'logged_out' && prev !== 'logged_out') {
-      await notify('Prenot@mi: sessão expirou', 'Faça login na janela do monitor.', {
-        priority: 'high',
-        tags: 'lock',
-        click: BASE,
-        retries: 3,
-      });
-    }
     unknowns = status === 'unknown' ? unknowns + 1 : 0;
     if (unknowns >= 3) {
       const file = await snap(page, 'unknown', true).catch(() => undefined);
@@ -167,13 +180,24 @@ async function monitor(page: Page): Promise<never> {
       });
       unknowns = 0;
     }
-    prev = status;
 
     if (Date.now() - lastBeat >= DAY) {
       const resumo = Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', ');
       await notify('Monitor ativo', `Últimas 24h: ${resumo}. Último status: ${status}.`, { priority: 'low', tags: 'green_heart' });
       lastBeat = Date.now();
       for (const k of Object.keys(counts) as Status[]) counts[k] = 0;
+    }
+
+    if (status === 'logged_out') {
+      const alert = (): Promise<boolean> =>
+        notify('Prenot@mi: faça login', 'Sessão expirada. Faça login na janela do monitor no Mac.', {
+          priority: 'high',
+          tags: 'lock',
+          retries: 3,
+        });
+      await alert();
+      await waitForLogin(page, alert);
+      continue; // verifica logo após o login
     }
 
     if (status === 'available') {
@@ -216,8 +240,8 @@ try {
 }
 
 const mode = process.argv[2];
-if (mode !== 'login' && mode !== 'monitor' && mode !== 'once' && mode !== 'notify-test') {
-  console.error('uso: tsx monitor.ts login|monitor|once|notify-test');
+if (mode !== 'monitor' && mode !== 'once' && mode !== 'notify-test') {
+  console.error('uso: tsx monitor.ts monitor|once|notify-test');
   process.exit(1);
 }
 if ((mode === 'monitor' || mode === 'notify-test') && !process.env.NTFY_TOPIC) {
@@ -241,17 +265,18 @@ page.on('dialog', (d) => {
   void d.accept();
 });
 
-if (mode === 'login') {
-  await page.goto(BASE);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  await rl.question('Faça o login no navegador e aperte Enter aqui para salvar a sessão... ');
-  rl.close();
-  await ctx.close();
-} else if (mode === 'once') {
-  const status: Status = await check(page).catch((e: unknown) => {
+const safeCheck = (): Promise<Status> =>
+  check(page).catch((e: unknown): Status => {
     log('erro na verificação:', e);
     return 'unknown';
   });
+
+if (mode === 'once') {
+  let status = await safeCheck();
+  if (status === 'logged_out') {
+    await waitForLogin(page);
+    status = await safeCheck();
+  }
   log('status:', status, page.url());
   await snap(page, `final-${status}`, true);
   await ctx.close();

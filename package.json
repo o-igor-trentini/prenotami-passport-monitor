@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "login": "tsx monitor.ts login",
     "monitor": "tsx monitor.ts monitor",
     "check": "tsx monitor.ts once",
     "typecheck": "tsc --noEmit",
