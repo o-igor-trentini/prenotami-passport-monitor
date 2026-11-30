@@ -13,7 +13,7 @@ case "$REPLY" in [sS]*) ;; *) echo "Cancelado."; exit 0 ;; esac
 
 sh scripts/agent.sh remove
 # monitor iniciado manualmente (npm run monitor/check) a partir desta pasta
-pkill -f "$PWD/node_modules/.bin/tsx monitor.ts" 2>/dev/null || true
+pkill -f "$PWD/node_modules/.bin/tsx src/index.ts" 2>/dev/null || true
 
 ask "Remover também o Chromium do Playwright (~/Library/Caches/ms-playwright)? Outros projetos podem usar. [s/N] "
 case "$REPLY" in

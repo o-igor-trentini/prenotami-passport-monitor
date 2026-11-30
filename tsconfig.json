@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["monitor.ts"]
+  "include": ["src"]
 }

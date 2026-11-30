@@ -52,6 +52,18 @@ O LaunchAgent inicia no login do macOS, impede o sleep e reinicia o monitor se c
 - Não compartilhe `chrome-profile/` (dá acesso à conta).
 - No ntfy.sh público, quem souber o tópico lê as notificações: use um nome aleatório ou `NTFY_TOKEN`.
 
+## Código (`src/`)
+| Arquivo | Responsabilidade |
+|---|---|
+| `index.ts` | Entrada: escolhe o modo (`monitor`, `check`, `notify-test`) |
+| `config.ts` | Carrega o `.env`; constantes, intervalos e limites |
+| `prenotami.ts` | Interação com o site: verificação, classificação, espera do login |
+| `monitor.ts` | Loop: o que fazer com cada resultado |
+| `alerts.ts` | Textos, prioridades e emojis das notificações |
+| `notify.ts` | Envio ao ntfy (reenvio, anexo, token) |
+| `browser.ts` | Abrir/fechar o Chrome, screenshots |
+| `util.ts` | Log com horário de Brasília, `sleep` |
+
 ## Limitações
 - Tela de vaga nunca vista: qualquer página fora de `/Services` que não seja login conta como vaga.
 - `/Services/Booking/<id>` acessado direto retorna HTTP 500; só funciona clicando a partir de `/Services`.
