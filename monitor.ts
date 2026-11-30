@@ -262,6 +262,11 @@ if (mode === 'notify-test') {
 
 const ctx = await chromium.launchPersistentContext('./chrome-profile', { headless: false });
 const page = ctx.pages()[0] ?? (await ctx.newPage());
+// Chrome fechado: encerra com erro para o LaunchAgent reabrir (após até 5 min, ThrottleInterval).
+ctx.on('close', () => {
+  log('navegador fechado; encerrando');
+  process.exit(1);
+});
 page.on('dialog', (d) => {
   lastDialog = d.message();
   log('dialog nativo:', lastDialog);
@@ -282,6 +287,7 @@ if (mode === 'once') {
   }
   log('status:', status, page.url());
   await snap(page, `final-${status}`, true);
+  ctx.removeAllListeners('close');
   await ctx.close();
 } else {
   await monitor(page);

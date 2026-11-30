@@ -45,6 +45,7 @@ O LaunchAgent inicia no login do macOS, impede o sleep e reinicia o monitor se c
 
 ## Regras
 - Login sempre na janela do monitor.
+- Fechou o Chrome do monitor? O LaunchAgent o reabre em até 5 min.
 - A sessão expira após 30 min sem acesso; o monitor a mantém viva (por isso o intervalo máximo é 20 min).
 - Um processo por vez usa o perfil: `agent:stop` antes de `check`.
 - Não compartilhe `chrome-profile/` (dá acesso à conta).
