@@ -17,17 +17,14 @@ export function watchDialogs(page: Page): void {
 }
 
 /** Caminho da página atual no Prenot@mi, ou null fora dele (ex.: login no iam.esteri.it, erro do Chrome). */
-const sitePath = (page: Page): string | null =>
-  page.url().startsWith(BASE) ? new URL(page.url()).pathname : null;
+const sitePath = (page: Page): string | null => (page.url().startsWith(BASE) ? new URL(page.url()).pathname : null);
 
 async function isLoggedOut(page: Page): Promise<boolean> {
   // Qualquer domínio: o login também pode cair em iam.esteri.it/login/...
   const path = new URL(page.url()).pathname;
   // Confirmado em 30/11/2026: sessão expirada redireciona para /Home?ReturnUrl=%2fServices.
   return (
-    path === '/' ||
-    /\/(home|account|login)/i.test(path) ||
-    (await page.locator('input[type=password]').count()) > 0
+    path === '/' || /\/(home|account|login)/i.test(path) || (await page.locator('input[type=password]').count()) > 0
   );
 }
 
@@ -63,7 +60,13 @@ async function check(page: Page): Promise<Status> {
     .locator('#dataTableServices tr', { hasText: SERVICE })
     .locator('a[href*="/Services/Booking/"]')
     .first();
-  if (!(await link.waitFor({ timeout: 30_000 }).then(() => true, () => false))) return 'unknown';
+  if (
+    !(await link.waitFor({ timeout: 30_000 }).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return 'unknown';
 
   const loaded = page.waitForEvent('load', { timeout: 30_000 }).catch(() => {});
   await link.click();

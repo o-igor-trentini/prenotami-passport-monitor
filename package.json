@@ -14,11 +14,14 @@
     "agent:restart": "sh scripts/agent.sh restart",
     "agent:logs": "sh scripts/agent.sh logs",
     "setup": "sh scripts/setup.sh",
-    "uninstall": "sh scripts/uninstall.sh"
+    "uninstall": "sh scripts/uninstall.sh",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "playwright": "^1.65.1",
+    "prettier": "^3.10.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },

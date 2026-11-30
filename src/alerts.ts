@@ -48,7 +48,9 @@ export const alertUnknown = (url: string, screenshot?: string): Promise<boolean>
   });
 
 export const alertDaily = (counts: Record<Status, number>, last: Status): Promise<boolean> => {
-  const summary = Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', ');
+  const summary = Object.entries(counts)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(', ');
   return notify('Monitor ativo', `Últimas 24h: ${summary}. Último status: ${last}.`, {
     priority: 'low',
     tags: 'green_heart',
