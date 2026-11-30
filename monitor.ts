@@ -132,7 +132,8 @@ async function check(page: Page): Promise<Status> {
   if (await isLoggedOut(page)) return 'logged_out';
 
   // Tabela vem por AJAX e é paginada (10/página): filtra pela busca do próprio site.
-  await page.locator('#dataTableServices tbody td').first().waitFor({ timeout: 30_000 });
+  // O site costuma demorar para preencher a tabela (AJAX).
+  await page.locator('#dataTableServices tbody td').first().waitFor({ timeout: 60_000 });
   await page.locator('#myInputTextField').fill(SERVICE);
   await page.locator('#myInputTextField').press('End'); // dispara o keyup que aplica o filtro
   // DOM: <a href="/Services/Booking/<id>"><button class="button primary">Reservar</button></a>
@@ -170,8 +171,10 @@ async function monitor(page: Page): Promise<never> {
     counts[status]++;
 
     unknowns = status === 'unknown' ? unknowns + 1 : 0;
+    // Todo unknown fica salvo em screenshots/ para diagnóstico; só o 3º seguido vai para o celular.
+    const unknownFile = status === 'unknown' ? await snap(page, 'unknown', true).catch(() => undefined) : undefined;
     if (unknowns >= 3) {
-      const file = await snap(page, 'unknown', true).catch(() => undefined);
+      const file = unknownFile;
       await notify('Prenot@mi: estado desconhecido', `3 verificações sem resultado. URL: ${page.url()}`, {
         priority: 'high',
         tags: 'question',
