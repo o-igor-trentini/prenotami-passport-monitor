@@ -4,13 +4,13 @@ Verifica vagas de **Passaporte Consulado Curitiba** no [Prenot@mi](https://preno
 
 Requisitos: Node 22+, macOS (para o modo em segundo plano), app ntfy no celular.
 
-## Setup
+## Instalação
 ```sh
-npm install            # inclui o Chromium
-cp .env.example .env   # preencha NTFY_TOPIC
-npm run notify-test    # confirma que a notificação chega
-npm run check          # faça login na janela que abrir; depois roda uma verificação
+npm run setup       # dependências + Chromium, .env com tópico, notificação de teste, monitor em segundo plano
 ```
+Depois, faça login no Prenot@mi na janela que abrir.
+
+Remover tudo (LaunchAgent, sessão, screenshots, logs, `.env`, `node_modules`): `npm run uninstall`.
 
 ## Configuração (`.env`)
 | Variável | Obrigatória | Padrão | Descrição |
@@ -23,6 +23,7 @@ npm run check          # faça login na janela que abrir; depois roda uma verifi
 ## Comandos
 | Comando | Ação |
 |---|---|
+| `npm run setup` / `uninstall` | Instalação completa / remoção completa |
 | `npm run check` | Uma verificação (pede login se preciso); salva screenshot/HTML em `screenshots/` |
 | `npm run monitor` | Loop de verificação no terminal |
 | `npm run notify-test` | Envia notificação de teste |

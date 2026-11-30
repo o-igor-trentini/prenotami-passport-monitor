@@ -8,11 +8,13 @@
     "typecheck": "tsc --noEmit",
     "postinstall": "playwright install chromium",
     "notify-test": "tsx monitor.ts notify-test",
-    "agent:install": "sh launchd/agent.sh install",
-    "agent:start": "sh launchd/agent.sh start",
-    "agent:stop": "sh launchd/agent.sh stop",
-    "agent:restart": "sh launchd/agent.sh restart",
-    "agent:logs": "sh launchd/agent.sh logs"
+    "agent:install": "sh scripts/agent.sh install",
+    "agent:start": "sh scripts/agent.sh start",
+    "agent:stop": "sh scripts/agent.sh stop",
+    "agent:restart": "sh scripts/agent.sh restart",
+    "agent:logs": "sh scripts/agent.sh logs",
+    "setup": "sh scripts/setup.sh",
+    "uninstall": "sh scripts/uninstall.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

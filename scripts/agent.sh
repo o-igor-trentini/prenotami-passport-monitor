@@ -1,5 +1,5 @@
 #!/bin/sh
-# Gerencia o LaunchAgent do monitor (macOS). Uso: sh launchd/agent.sh install|start|stop|restart|logs
+# Gerencia o LaunchAgent do monitor (macOS). Uso: sh scripts/agent.sh install|start|stop|restart|logs
 set -e
 cd "$(dirname "$0")/.."
 LABEL=local.prenotami-passport-monitor
