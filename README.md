@@ -2,6 +2,10 @@
 
 Verifica vagas de **Passaporte Consulado Curitiba** no [Prenot@mi](https://prenotami.esteri.it/Services) e notifica via [ntfy](https://ntfy.sh). Login e agendamento são manuais, feitos na janela do navegador aberta pelo monitor.
 
+> **EN:** Monitors the Italian consulate booking system [Prenot@mi](https://prenotami.esteri.it) for passport appointment slots and sends push notifications to your phone via [ntfy](https://ntfy.sh). Built with Node.js, TypeScript and Playwright. Configured for the Curitiba (Brazil) consulate; other consulates/services can be adapted via `SERVICE` in `src/config.ts`.
+
+Para outro consulado/serviço, ajuste `SERVICE` em `src/config.ts` (e o título do alerta em `src/alerts.ts`).
+
 Requisitos: Node 22+, macOS (para o modo em segundo plano), app ntfy no celular.
 
 ## Instalação
@@ -77,3 +81,7 @@ O LaunchAgent inicia no login do macOS, impede o sleep e reinicia o monitor se c
 - `/Services/Booking/<id>` acessado direto retorna HTTP 500; só funciona clicando a partir de `/Services`.
 - Sessão expirada redireciona para `/Home?ReturnUrl=%2fServices` (confirmado). Também conta como expirada: campo de senha ou rotas `/`, `/Account`, `/Login`.
 - Sessão: o cookie de login vale 30 min e é renovado pelas verificações (durou 40+ min com acessos a cada 11–15 min). Houve uma queda sem causa conhecida, logo após uma verificação em que a tabela não carregou.
+
+## Licença
+
+[MIT](LICENSE). Projeto pessoal, sem vínculo com o Ministero degli Affari Esteri ou com o consulado. Use com intervalos razoáveis: acesso excessivo pode bloquear a conta.

@@ -1,6 +1,26 @@
 {
   "name": "prenotami-passport-monitor",
+  "description": "Monitora vagas de passaporte italiano no Prenot@mi (consulado) e notifica no celular via ntfy",
   "private": true,
+  "license": "MIT",
+  "author": "Igor Trentini",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/o-igor-trentini/prenotami-passport-monitor.git"
+  },
+  "keywords": [
+    "prenotami",
+    "passaporte-italiano",
+    "italian-passport",
+    "cidadania-italiana",
+    "italian-citizenship",
+    "consulado",
+    "agendamento",
+    "appointment",
+    "monitor",
+    "ntfy",
+    "playwright"
+  ],
   "type": "module",
   "scripts": {
     "monitor": "tsx src/index.ts monitor",
