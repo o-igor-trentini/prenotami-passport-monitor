@@ -10,7 +10,7 @@ case "$1" in
   install)
     # Preenche o modelo com a pasta do projeto e o Node atual (rode de novo se trocar de versão do Node).
     sed -e "s#__DIR__#$PWD#g" -e "s#__NODE_BIN__#$(dirname "$(node -p process.execPath)")#g" \
-      "launchd/$LABEL.plist" > "$PLIST"
+      "scripts/$LABEL.plist" > "$PLIST"
     plutil -lint "$PLIST" >/dev/null
     echo "instalado em $PLIST (se já estava rodando: npm run agent:restart)"
     ;;
