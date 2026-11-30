@@ -1,0 +1,5 @@
+chrome-profile/
+screenshots/
+node_modules/
+.env
+monitor.log
