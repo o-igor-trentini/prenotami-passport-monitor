@@ -1,48 +1,56 @@
 # prenotami-passport-monitor
 
-Monitora o [Prenot@mi](https://prenotami.esteri.it/Services) e avisa via [ntfy.sh](https://ntfy.sh) quando abrir vaga para **Passaporte Consulado Curitiba**. Só verifica e notifica: o login (com captcha) e o agendamento são sempre manuais.
+Verifica vagas de **Passaporte Consulado Curitiba** no [Prenot@mi](https://prenotami.esteri.it/Services) e notifica via [ntfy](https://ntfy.sh). Login e agendamento são manuais.
+
+Requisitos: Node 22+, macOS (para o modo em segundo plano), app ntfy no celular.
 
 ## Setup
 ```sh
-npm install
-npx playwright install chromium
+npm install            # inclui o Chromium
 cp .env.example .env   # preencha NTFY_TOPIC
+npm run notify-test    # confirma que a notificação chega
+npm run login          # login no navegador, depois Enter no terminal
 ```
-No app ntfy do celular, assine o mesmo tópico do `.env`. Qualquer pessoa que souber o nome do tópico lê as notificações, então use algo longo e aleatório.
 
-## Uso
-```sh
-npm run login     # abre o site; faça login e aperte Enter no terminal para salvar a sessão
-npm run check     # uma verificação só; salva screenshot e HTML em screenshots/ (diagnóstico)
-npm run monitor   # loop de verificação (precisa de NTFY_TOPIC)
-```
-- A sessão fica salva em `chrome-profile/`. Não compartilhe essa pasta, porque ela dá acesso à sua conta.
-- O monitor lê o `.env`. Variáveis definidas no terminal têm prioridade.
-- O intervalo é `INTERVAL_MIN` (padrão 10, mínimo 5) mais 0–5 min aleatórios. O mínimo existe porque o site bloqueia contas por acesso excessivo.
-- Se a sessão expirar, faça login direto na janela aberta pelo monitor. A próxima verificação volta ao normal.
-- Só um processo pode usar o perfil por vez: pare o monitor antes de rodar `login` ou `check`.
+## Configuração (`.env`)
+| Variável | Obrigatória | Padrão | Descrição |
+|---|---|---|---|
+| `NTFY_TOPIC` | sim | | Tópico assinado no app |
+| `NTFY_TOKEN` | não | | Token para tópico reservado |
+| `NTFY_SERVER` | não | `https://ntfy.sh` | Servidor ntfy |
+| `INTERVAL_MIN` | não | `10` | Intervalo em min (mínimo 5) + 0–5 min aleatórios |
 
-## Rodar em segundo plano (macOS)
-O LaunchAgent em `launchd/` inicia o monitor quando você entra no Mac, impede o Mac de dormir (`caffeinate -i`) e reinicia o monitor se ele cair, com no máximo uma tentativa a cada 5 min. Sem `NTFY_TOPIC`, ele encerra em vez de reiniciar.
-```sh
-# instalar (preenche a pasta do projeto e o caminho do Node)
-sed -e "s#__DIR__#$PWD#g" -e "s#__NODE_BIN__#$(dirname "$(which node)")#g" \
-  launchd/local.prenotami-passport-monitor.plist > ~/Library/LaunchAgents/local.prenotami-passport-monitor.plist
+## Comandos
+| Comando | Ação |
+|---|---|
+| `npm run login` | Salva a sessão em `chrome-profile/` |
+| `npm run check` | Uma verificação; salva screenshot/HTML em `screenshots/` |
+| `npm run monitor` | Loop de verificação no terminal |
+| `npm run notify-test` | Envia notificação de teste |
+| `npm run agent:install` | Gera o LaunchAgent em `~/Library/LaunchAgents/` |
+| `npm run agent:start` / `agent:stop` | Liga/desliga o monitor em segundo plano |
+| `npm run agent:restart` | Reinicia (após mudar código ou `.env`) |
+| `npm run agent:logs` | Mostra `monitor.log` |
 
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.prenotami-passport-monitor.plist   # ligar
-launchctl bootout gui/$(id -u)/local.prenotami-passport-monitor                                  # desligar
-tail -f monitor.log                                                                              # logs
-```
-Se trocar de versão do Node (por exemplo, pelo nvm), rode o comando de instalação de novo.
+O LaunchAgent inicia no login do macOS, impede o sleep e reinicia o monitor se cair (máx. 1x a cada 5 min). Ao trocar a versão do Node: `agent:install` + `agent:restart`.
 
 ## Notificações
-| Evento | Prioridade |
-|---|---|
-| Início do monitor | default |
-| Vaga disponível (com screenshot) | urgent |
-| Sessão expirada (só na transição) | high |
-| 3 verificações sem resultado seguidas (com screenshot) | high |
+| Evento | Prioridade | Detalhes |
+|---|---|---|
+| 👀 Início | default | |
+| 🚨 Vaga | urgent | Screenshot; abre o Prenot@mi; reenvia por ~2,5 min se falhar; pausa 30 min sem navegar |
+| 🔒 Sessão expirada | high | Só na transição; abre o Prenot@mi |
+| ❓ 3 falhas seguidas | high | Screenshot |
+| 💚 Ativo | low | 1x/dia com resumo de 24h; sem ele, o monitor parou |
+
+## Regras
+- Sessão expirada: faça login na janela do monitor.
+- Um processo por vez usa o perfil: `agent:stop` antes de `login` ou `check`.
+- Não compartilhe `chrome-profile/` (dá acesso à conta).
+- No ntfy.sh público, quem souber o tópico lê as notificações: use um nome aleatório ou `NTFY_TOKEN`.
 
 ## Limitações
-- A tela de "vaga disponível" ainda não foi vista. Qualquer página fora de `/Services` que não seja login é tratada como vaga: melhor um falso alarme do que perder a vaga.
-- A detecção de sessão expirada é uma heurística (campo de senha ou rota `/`, `/Home`, `/Account`, `/Login`).
+- Tela de vaga nunca vista: qualquer página fora de `/Services` que não seja login conta como vaga.
+- `/Services/Booking/<id>` acessado direto retorna HTTP 500; só funciona clicando a partir de `/Services`.
+- Sessão expirada redireciona para `/Home?ReturnUrl=%2fServices` (confirmado). Também conta como expirada: campo de senha ou rotas `/`, `/Account`, `/Login`.
+- Duração da sessão desconhecida: expirou ~45 min após o login no primeiro dia de testes.

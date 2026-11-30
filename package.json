@@ -6,12 +6,22 @@
     "login": "tsx monitor.ts login",
     "monitor": "tsx monitor.ts monitor",
     "check": "tsx monitor.ts once",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "postinstall": "playwright install chromium",
+    "notify-test": "tsx monitor.ts notify-test",
+    "agent:install": "sh launchd/agent.sh install",
+    "agent:start": "sh launchd/agent.sh start",
+    "agent:stop": "sh launchd/agent.sh stop",
+    "agent:restart": "sh launchd/agent.sh restart",
+    "agent:logs": "sh launchd/agent.sh logs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "playwright": "^1.65.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

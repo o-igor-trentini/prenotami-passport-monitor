@@ -1,4 +1,4 @@
-import { chromium, type Dialog, type Page } from 'playwright';
+import { chromium, type Page } from 'playwright';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -7,9 +7,12 @@ const BASE = 'https://prenotami.esteri.it';
 const SERVICE = 'Passaporte Consulado Curitiba';
 const BOOKED = 'All appointments for this service are currently booked';
 const MIN_INTERVAL = 5; // o site bloqueia contas por acesso excessivo
+const DAY = 24 * 60 * 60_000;
+const PAUSE_STEP_MIN = 10; // pausa pós-vaga: 3 x 10 min = 30 min sem navegar
+const PAUSE_REMINDERS = 3;
 
 type Status = 'booked' | 'available' | 'logged_out' | 'unknown';
-type Priority = 'default' | 'high' | 'urgent';
+type Priority = 'low' | 'default' | 'high' | 'urgent';
 
 const fmt = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
@@ -17,23 +20,48 @@ const fmt = new Intl.DateTimeFormat('pt-BR', {
   timeStyle: 'medium',
 });
 const log = (...args: unknown[]): void => console.log(`[${fmt.format(new Date())}]`, ...args);
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-');
 
-async function notify(title: string, message: string, priority: Priority, file?: string): Promise<void> {
-  const url = new URL(`https://ntfy.sh/${process.env.NTFY_TOPIC}`);
+interface NotifyOpts {
+  priority?: Priority;
+  tags?: string; // emojis do ntfy, ex.: "rotating_light"
+  file?: string; // anexo (screenshot)
+  click?: string; // link aberto ao tocar na notificação
+  retries?: number;
+}
+
+/** Envia ao ntfy. Com retries, tenta de novo com espera crescente; se o anexo atrapalhar, manda sem ele. */
+async function notify(title: string, message: string, opts: NotifyOpts = {}): Promise<boolean> {
+  const { priority = 'default', tags, file, click, retries = 0 } = opts;
+  const server = (process.env.NTFY_SERVER || 'https://ntfy.sh').replace(/\/+$/, '');
+  const url = new URL(`${server}/${process.env.NTFY_TOPIC}`);
   url.searchParams.set('title', title);
   url.searchParams.set('priority', priority);
-  try {
-    // Com arquivo: corpo = anexo, texto vai no parâmetro "message".
-    if (file) {
-      url.searchParams.set('message', message);
-      url.searchParams.set('filename', basename(file));
-    }
-    const res = await fetch(url, { method: 'PUT', body: file ? await readFile(file) : message });
-    if (!res.ok) log('ntfy falhou:', res.status, await res.text());
-  } catch (e) {
-    log('ntfy erro:', e);
+  if (tags) url.searchParams.set('tags', tags);
+  if (click) url.searchParams.set('click', click);
+  const headers: Record<string, string> = {};
+  if (process.env.NTFY_TOKEN) headers.Authorization = `Bearer ${process.env.NTFY_TOKEN}`;
+  // Com arquivo: corpo = anexo, texto vai no parâmetro "message".
+  const attachment = file ? await readFile(file).catch(() => null) : null;
+  if (attachment && file) {
+    url.searchParams.set('message', message);
+    url.searchParams.set('filename', basename(file));
   }
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { method: 'PUT', headers, body: attachment ?? message });
+      if (res.ok) return true;
+      log(`ntfy falhou (${res.status}):`, await res.text());
+    } catch (e) {
+      log('ntfy erro:', e);
+    }
+    if (attempt < retries) await sleep(Math.min(60_000, 5_000 * 2 ** attempt));
+  }
+  if (attachment) return notify(title, message, { ...opts, file: undefined, retries: 1 });
+  log(`NOTIFICAÇÃO NÃO ENTREGUE: ${title}`);
+  return false;
 }
 
 /** Salva screenshot (+ HTML se debug) em screenshots/ e devolve o caminho do PNG. */
@@ -47,7 +75,7 @@ async function snap(page: Page, label: string, html = false): Promise<string> {
 
 async function isLoggedOut(page: Page): Promise<boolean> {
   const path = new URL(page.url()).pathname;
-  // ponytail: heurística (campo de senha ou rota de login/home); refinar quando ver o redirect real.
+  // Confirmado em 30/11/2026: sessão expirada redireciona para /Home?ReturnUrl=%2fServices.
   return (
     path === '/' ||
     /\/(home|account|login)/i.test(path) ||
@@ -55,59 +83,47 @@ async function isLoggedOut(page: Page): Promise<boolean> {
   );
 }
 
-async function check(page: Page, debug = false): Promise<Status> {
-  await page.goto(`${BASE}/Services`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+// O link de reserva só funciona clicando a partir de /Services: acesso direto a
+// /Services/Booking/<id> devolve HTTP 500 (testado em 30/11/2026). Por isso a notificação abre /Services.
+const SERVICES_URL = `${BASE}/Services`;
+let lastDialog = '';
+
+/** Classifica a página depois do clique em RESERVAR. */
+async function classify(page: Page): Promise<Status> {
+  await page.waitForLoadState('load').catch(() => {});
+  await page.waitForTimeout(2_000); // margem para redirect via JS
+  if (!page.url().startsWith(BASE)) return 'unknown'; // ex.: página de erro do Chrome
+  if (lastDialog.includes(BOOKED)) return 'booked';
+  // Sem vaga: o site volta para /Services com a mensagem neste input hidden (vira o modal "OK").
+  const wl = page.locator('#WlNotAvailable');
+  if ((await wl.count()) > 0 && (await wl.inputValue()).trim()) return 'booked';
+  if (await isLoggedOut(page)) return 'logged_out';
+  // Fora de /Services e não é login: trata como vaga (falso alarme custa menos que perder a vaga).
+  if (!/^\/services\/?$/i.test(new URL(page.url()).pathname)) return 'available';
+  return 'unknown';
+}
+
+async function check(page: Page): Promise<Status> {
+  lastDialog = '';
+  const res = await page.goto(SERVICES_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  if (res && res.status() >= 400) return 'unknown';
   if (await isLoggedOut(page)) return 'logged_out';
 
-  // Tabela vem por AJAX e é paginada (10/página): filtra pela busca do próprio site e espera a linha.
-  const row = page.locator('#dataTableServices tr', { hasText: SERVICE }).first();
+  // Tabela vem por AJAX e é paginada (10/página): filtra pela busca do próprio site.
   await page.locator('#dataTableServices tbody td').first().waitFor({ timeout: 30_000 });
   await page.locator('#myInputTextField').fill(SERVICE);
   await page.locator('#myInputTextField').press('End'); // dispara o keyup que aplica o filtro
-  if (!(await row.waitFor({ timeout: 30_000 }).then(() => true, () => false))) return 'unknown';
-  if (debug) {
-    await snap(page, 'services', true);
-    log('linha:', await row.evaluate((el) => el.outerHTML));
-  }
+  // DOM: <a href="/Services/Booking/<id>"><button class="button primary">Reservar</button></a>
+  const link = page
+    .locator('#dataTableServices tr', { hasText: SERVICE })
+    .locator('a[href*="/Services/Booking/"]')
+    .first();
+  if (!(await link.waitFor({ timeout: 30_000 }).then(() => true, () => false))) return 'unknown';
 
-  let dialogMsg = '';
-  const onDialog = (d: Dialog): void => {
-    dialogMsg = d.message();
-    void d.accept();
-  };
-  page.on('dialog', onDialog);
-  try {
-    // DOM: <a href="/Services/Booking/<id>"><button class="button primary">Reservar</button></a>
-    await row.locator('a[href*="/Services/Booking/"]').first().click();
-    const modal = page.getByText(BOOKED).first();
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      if (dialogMsg.includes(BOOKED)) return 'booked';
-      if (await modal.isVisible()) {
-        if (debug) await snap(page, 'booked', true);
-        await page.getByRole('button', { name: /^ok$/i }).first().click({ timeout: 3_000 }).catch(() => {});
-        return 'booked';
-      }
-      const path = new URL(page.url()).pathname;
-      if (await isLoggedOut(page)) return 'logged_out';
-      // Saiu de /Services (ou foi para /Services/Booking): trata como vaga.
-      // Falso positivo custa uma notificação; falso negativo custa a vaga.
-      // Confirma após o load: o link pode passar por /Services/Booking e voltar com o modal.
-      if (!/^\/services\/?$/i.test(path)) {
-        await page.waitForLoadState('load').catch(() => {});
-        await page.waitForTimeout(3_000);
-        const settled = new URL(page.url()).pathname;
-        if (!/^\/services\/?$/i.test(settled) && !(await modal.isVisible()) && !(await isLoggedOut(page))) {
-          return 'available';
-        }
-      }
-      await page.waitForTimeout(500);
-    }
-    if (dialogMsg) log('dialog nativo:', dialogMsg);
-    return 'unknown';
-  } finally {
-    page.off('dialog', onDialog);
-  }
+  const loaded = page.waitForEvent('load', { timeout: 30_000 }).catch(() => {});
+  await link.click();
+  await loaded;
+  return classify(page);
 }
 
 async function monitor(page: Page): Promise<never> {
@@ -115,9 +131,11 @@ async function monitor(page: Page): Promise<never> {
   const interval = Math.max(MIN_INTERVAL, Number.isFinite(raw) ? raw : 10);
   if (interval !== raw) log(`INTERVAL_MIN=${process.env.INTERVAL_MIN} inválido/baixo; usando ${interval} min`);
 
-  await notify('Monitor iniciado', `Verificando "${SERVICE}" a cada ${interval}-${interval + 5} min`, 'default');
+  await notify('Monitor iniciado', `Verificando "${SERVICE}" a cada ${interval}-${interval + 5} min`, { tags: 'eyes' });
   let prev: Status | null = null;
   let unknowns = 0;
+  let lastBeat = Date.now();
+  const counts: Record<Status, number> = { booked: 0, available: 0, logged_out: 0, unknown: 0 };
 
   for (;;) {
     let status: Status;
@@ -128,25 +146,66 @@ async function monitor(page: Page): Promise<never> {
       status = 'unknown';
     }
     log('status:', status, page.url());
+    counts[status]++;
 
-    if (status === 'available') {
-      const file = await snap(page, 'available', true).catch(() => undefined);
-      await notify('VAGA PASSAPORTE CURITIBA!', `Entre agora: ${BASE}/Services (${page.url()})`, 'urgent', file);
-    }
     if (status === 'logged_out' && prev !== 'logged_out') {
-      await notify('Prenot@mi: sessão expirou', 'Faça login na janela do monitor (ou pare e rode npm run login).', 'high');
+      await notify('Prenot@mi: sessão expirou', 'Faça login na janela do monitor.', {
+        priority: 'high',
+        tags: 'lock',
+        click: BASE,
+        retries: 3,
+      });
     }
     unknowns = status === 'unknown' ? unknowns + 1 : 0;
     if (unknowns >= 3) {
       const file = await snap(page, 'unknown', true).catch(() => undefined);
-      await notify('Prenot@mi: estado desconhecido', `3 verificações sem resultado. URL: ${page.url()}`, 'high', file);
+      await notify('Prenot@mi: estado desconhecido', `3 verificações sem resultado. URL: ${page.url()}`, {
+        priority: 'high',
+        tags: 'question',
+        file,
+        retries: 3,
+      });
       unknowns = 0;
     }
     prev = status;
 
+    if (Date.now() - lastBeat >= DAY) {
+      const resumo = Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', ');
+      await notify('Monitor ativo', `Últimas 24h: ${resumo}. Último status: ${status}.`, { priority: 'low', tags: 'green_heart' });
+      lastBeat = Date.now();
+      for (const k of Object.keys(counts) as Status[]) counts[k] = 0;
+    }
+
+    if (status === 'available') {
+      // Pausa sem navegar: a janela fica no calendário para você agendar no Mac.
+      const file = await snap(page, 'available', true).catch(() => undefined);
+      await notify('VAGA PASSAPORTE CURITIBA!', `Toque para abrir o Prenot@mi e clique em RESERVAR: ${SERVICES_URL}`, {
+        priority: 'urgent',
+        tags: 'rotating_light',
+        file,
+        click: SERVICES_URL,
+        retries: 5, // ~2,5 min tentando; a vaga é o único alerta que não pode se perder
+      });
+      const availableUrl = page.url();
+      for (let i = 1; i <= PAUSE_REMINDERS; i++) {
+        await sleep(PAUSE_STEP_MIN * 60_000);
+        // Só lembra enquanto a janela continua na mesma tela (se você navegou, está agendando).
+        if (i < PAUSE_REMINDERS && page.url() === availableUrl) {
+          await notify('Vaga ainda aberta?', `Lembrete: ${SERVICES_URL}`, {
+            priority: 'urgent',
+            tags: 'rotating_light',
+            click: SERVICES_URL,
+            retries: 3,
+          });
+        }
+      }
+      log('fim da pausa pós-vaga; retomando verificações');
+      continue;
+    }
+
     const ms = (interval + Math.random() * 5) * 60_000;
     log(`próxima verificação em ${(ms / 60_000).toFixed(1)} min`);
-    await new Promise((r) => setTimeout(r, ms));
+    await sleep(ms);
   }
 }
 
@@ -157,17 +216,30 @@ try {
 }
 
 const mode = process.argv[2];
-if (mode !== 'login' && mode !== 'monitor' && mode !== 'once') {
-  console.error('uso: tsx monitor.ts login|monitor|once');
+if (mode !== 'login' && mode !== 'monitor' && mode !== 'once' && mode !== 'notify-test') {
+  console.error('uso: tsx monitor.ts login|monitor|once|notify-test');
   process.exit(1);
 }
-if (mode === 'monitor' && !process.env.NTFY_TOPIC) {
+if ((mode === 'monitor' || mode === 'notify-test') && !process.env.NTFY_TOPIC) {
   console.error('Defina NTFY_TOPIC no .env (veja .env.example) ou no ambiente.');
   process.exit(1);
+}
+if (mode === 'notify-test') {
+  const ok = await notify('Teste do monitor', 'Se você recebeu isto, o celular está configurado.', {
+    tags: 'white_check_mark',
+    click: `${BASE}/Services`,
+  });
+  log(ok ? 'notificação enviada' : 'falhou; veja o erro acima');
+  process.exit(ok ? 0 : 1);
 }
 
 const ctx = await chromium.launchPersistentContext('./chrome-profile', { headless: false });
 const page = ctx.pages()[0] ?? (await ctx.newPage());
+page.on('dialog', (d) => {
+  lastDialog = d.message();
+  log('dialog nativo:', lastDialog);
+  void d.accept();
+});
 
 if (mode === 'login') {
   await page.goto(BASE);
@@ -176,7 +248,10 @@ if (mode === 'login') {
   rl.close();
   await ctx.close();
 } else if (mode === 'once') {
-  const status = await check(page, true);
+  const status: Status = await check(page).catch((e: unknown) => {
+    log('erro na verificação:', e);
+    return 'unknown';
+  });
   log('status:', status, page.url());
   await snap(page, `final-${status}`, true);
   await ctx.close();
