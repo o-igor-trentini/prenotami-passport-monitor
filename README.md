@@ -53,7 +53,7 @@ O LaunchAgent inicia no login do macOS, impede o sleep e reinicia o monitor se c
 
 - Login sempre na janela do monitor.
 - Fechou o Chrome do monitor? O LaunchAgent o reabre em até 5 min.
-- A sessão dura ~30 min após o login (observado); se expirar, chega 🔒 e o monitor espera o novo login.
+- As verificações mantêm a sessão viva (por isso o intervalo máximo é 20 min); se expirar, chega 🔒 e o monitor espera o novo login.
 - Um processo por vez usa o perfil: `agent:stop` antes de `check`.
 - Não compartilhe `chrome-profile/` (dá acesso à conta).
 - No ntfy.sh público, quem souber o tópico lê as notificações: use um nome aleatório ou `NTFY_TOKEN`.
@@ -76,4 +76,4 @@ O LaunchAgent inicia no login do macOS, impede o sleep e reinicia o monitor se c
 - Tela de vaga nunca vista: qualquer página fora de `/Services` que não seja login conta como vaga.
 - `/Services/Booking/<id>` acessado direto retorna HTTP 500; só funciona clicando a partir de `/Services`.
 - Sessão expirada redireciona para `/Home?ReturnUrl=%2fServices` (confirmado). Também conta como expirada: campo de senha ou rotas `/`, `/Account`, `/Login`.
-- Validade da sessão: ~30 min a partir do login (cookie `.cookie.` e testes); as verificações não pareceram renová-la. Não confirmado.
+- Sessão: o cookie de login vale 30 min e é renovado pelas verificações (durou 40+ min com acessos a cada 11–15 min). Houve uma queda sem causa conhecida, logo após uma verificação em que a tabela não carregou.

@@ -17,8 +17,7 @@ export const PROFILE_DIR = './chrome-profile';
 
 const DEFAULT_INTERVAL = 10;
 const MIN_INTERVAL = 5; // o site bloqueia contas por acesso excessivo
-// ponytail: teto de 20 min e pausa de 20 min vêm da hipótese (não confirmada) de que acessar mantém a
-// sessão viva; o observado é validade de ~30 min a partir do login. Revisar quando medir.
+// A sessão (cookie de 30 min) é renovada a cada acesso: 20 min + até 5 de jitter fica abaixo de 30.
 const MAX_INTERVAL = 20;
 export const JITTER_MIN = 5; // + 0–5 min aleatórios
 export const PAUSE_STEP_MIN = 10; // pausa pós-vaga: 2 x 10 min sem navegar
