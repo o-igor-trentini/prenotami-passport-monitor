@@ -10,7 +10,7 @@ npm run setup       # dependências + Chromium, .env com tópico, notificação 
 ```
 Depois, faça login no Prenot@mi na janela que abrir.
 
-Remover tudo (LaunchAgent, sessão, screenshots, logs, `.env`, `node_modules`): `npm run uninstall`.
+Desinstalar: `npm run uninstall` para o monitor e remove o início automático com o Mac (Chromium opcional). Arquivos do projeto (`.env`, sessão, logs) ficam.
 
 ## Configuração (`.env`)
 | Variável | Obrigatória | Padrão | Descrição |
@@ -23,7 +23,7 @@ Remover tudo (LaunchAgent, sessão, screenshots, logs, `.env`, `node_modules`): 
 ## Comandos
 | Comando | Ação |
 |---|---|
-| `npm run setup` / `uninstall` | Instalação completa / remoção completa |
+| `npm run setup` / `uninstall` | Instala tudo / remove o que fica fora do projeto |
 | `npm run check` | Uma verificação (pede login se preciso); salva screenshot/HTML em `screenshots/` |
 | `npm run monitor` | Loop de verificação no terminal |
 | `npm run notify-test` | Envia notificação de teste |
