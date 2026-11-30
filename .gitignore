@@ -1,5 +1,16 @@
+# Sessão logada do Prenot@mi (cookies): dá acesso à conta
 chrome-profile/
+
+# Screenshots/HTML mostram nome e dados da conta
 screenshots/
-node_modules/
+
+# Tópico do ntfy e outras variáveis (só o exemplo vai para o git)
 .env
-monitor.log
+.env.*
+!.env.example
+
+# Logs podem conter URLs e status da conta
+*.log
+
+node_modules/
+.DS_Store
