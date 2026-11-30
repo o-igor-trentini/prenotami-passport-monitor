@@ -1,38 +1,48 @@
 # prenotami-passport-monitor
 
-Monitora o Prenot@mi e avisa via [ntfy.sh](https://ntfy.sh) quando abrir vaga para **Passaporte Consulado Curitiba**. Só verifica e notifica: o login e o agendamento são sempre manuais.
+Monitora o [Prenot@mi](https://prenotami.esteri.it/Services) e avisa via [ntfy.sh](https://ntfy.sh) quando abrir vaga para **Passaporte Consulado Curitiba**. Só verifica e notifica: o login (com captcha) e o agendamento são sempre manuais.
 
 ## Setup
 ```sh
 npm install
 npx playwright install chromium
+cp .env.example .env   # preencha NTFY_TOPIC
 ```
-Instale o app ntfy no celular e assine um tópico difícil de adivinhar (ex.: `passaporte-curitiba-x8k2q`).
+No app ntfy do celular, assine o mesmo tópico do `.env`. Qualquer pessoa que souber o nome do tópico lê as notificações, então use algo longo e aleatório.
 
 ## Uso
 ```sh
-npm run login      # abre o site; faça login (com captcha) e aperte Enter no terminal
-npm run check      # uma verificação só, com screenshots/HTML em screenshots/ (diagnóstico)
-NTFY_TOPIC=passaporte-curitiba-x8k2q npm run monitor
+npm run login     # abre o site; faça login e aperte Enter no terminal para salvar a sessão
+npm run check     # uma verificação só; salva screenshot e HTML em screenshots/ (diagnóstico)
+npm run monitor   # loop de verificação (precisa de NTFY_TOPIC)
 ```
-- Intervalo: `INTERVAL_MIN` (padrão 10, mínimo 5) + jitter de 0–5 min.
-- Sessão expirou? Faça login direto na janela aberta pelo monitor; a próxima verificação volta ao normal. (Não rode `npm run login` com o monitor aberto, porque os dois usam o mesmo perfil.)
-- Para o Mac não dormir: `caffeinate -i npm run monitor`.
+- A sessão fica salva em `chrome-profile/`. Não compartilhe essa pasta, porque ela dá acesso à sua conta.
+- O monitor lê o `.env`. Variáveis definidas no terminal têm prioridade.
+- O intervalo é `INTERVAL_MIN` (padrão 10, mínimo 5) mais 0–5 min aleatórios. O mínimo existe porque o site bloqueia contas por acesso excessivo.
+- Se a sessão expirar, faça login direto na janela aberta pelo monitor. A próxima verificação volta ao normal.
+- Só um processo pode usar o perfil por vez: pare o monitor antes de rodar `login` ou `check`.
 
-## Rodar em segundo plano (LaunchAgent)
-O agente `~/Library/LaunchAgents/local.prenotami-passport-monitor.plist` inicia o monitor quando você entra no Mac, usa `caffeinate -i` e o reinicia se cair (no máximo uma vez a cada 5 min). O tópico fica em `.env`, que não vai para o git.
+## Rodar em segundo plano (macOS)
+O LaunchAgent em `launchd/` inicia o monitor quando você entra no Mac, impede o Mac de dormir (`caffeinate -i`) e reinicia o monitor se ele cair, com no máximo uma tentativa a cada 5 min. Sem `NTFY_TOPIC`, ele encerra em vez de reiniciar.
 ```sh
-echo 'NTFY_TOPIC=seu-topico-secreto' > .env
+# instalar (preenche a pasta do projeto e o caminho do Node)
+sed -e "s#__DIR__#$PWD#g" -e "s#__NODE_BIN__#$(dirname "$(which node)")#g" \
+  launchd/local.prenotami-passport-monitor.plist > ~/Library/LaunchAgents/local.prenotami-passport-monitor.plist
+
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.prenotami-passport-monitor.plist   # ligar
-launchctl bootout gui/$(id -u)/local.prenotami-passport-monitor                                # desligar
-tail -f monitor.log                                                                   # logs
+launchctl bootout gui/$(id -u)/local.prenotami-passport-monitor                                  # desligar
+tail -f monitor.log                                                                              # logs
 ```
-Desligue o agente antes de rodar `npm run login`/`npm run check`, porque todos usam o mesmo perfil do Chrome.
+Se trocar de versão do Node (por exemplo, pelo nvm), rode o comando de instalação de novo.
 
 ## Notificações
 | Evento | Prioridade |
 |---|---|
-| Início | default |
-| Vaga (com screenshot) | urgent |
+| Início do monitor | default |
+| Vaga disponível (com screenshot) | urgent |
 | Sessão expirada (só na transição) | high |
-| 3 verificações "unknown" seguidas (com screenshot) | high |
+| 3 verificações sem resultado seguidas (com screenshot) | high |
+
+## Limitações
+- A tela de "vaga disponível" ainda não foi vista. Qualquer página fora de `/Services` que não seja login é tratada como vaga: melhor um falso alarme do que perder a vaga.
+- A detecção de sessão expirada é uma heurística (campo de senha ou rota `/`, `/Home`, `/Account`, `/Login`).

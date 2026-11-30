@@ -150,13 +150,19 @@ async function monitor(page: Page): Promise<never> {
   }
 }
 
+try {
+  process.loadEnvFile('.env'); // variáveis já definidas no ambiente têm prioridade
+} catch {
+  // sem .env: usa só o ambiente
+}
+
 const mode = process.argv[2];
 if (mode !== 'login' && mode !== 'monitor' && mode !== 'once') {
   console.error('uso: tsx monitor.ts login|monitor|once');
   process.exit(1);
 }
 if (mode === 'monitor' && !process.env.NTFY_TOPIC) {
-  console.error('Defina NTFY_TOPIC (ex.: NTFY_TOPIC=meu-topico-secreto npm run monitor)');
+  console.error('Defina NTFY_TOPIC no .env (veja .env.example) ou no ambiente.');
   process.exit(1);
 }
 
